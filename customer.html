@@ -113,7 +113,36 @@ function tipAmt(sub){
         : sub * tipPct / 100;
 }
 function setTip(p){tipPct=p;tipCustom='';render()}
-function pay(){let os=billable(T);if(!os.length)return;let items=mergeItems(os),t=totals(items),tip=tipAmt(t.sub),w=os.find(o=>o.waiter)?.waiter||'';tx(()=>{let id=db.nextBill++;db.bills.push({id,table:T,sid:getTable(T).sid,orderIds:os.map(o=>o.id),items,sub:t.sub,gst:t.gst,svc:t.svc,gstPct:db.settings.gst,tip,total:t.total+tip,method,waiter:w,status:'Payment Requested',createdAt:Date.now()});db.orders.filter(o=>os.some(x=>x.id===o.id)).forEach(o=>o.billId=id);addAlert('Payment requested','Table '+T+' wants to pay '+money(t.total+tip)+' via '+method+'.',T)});toast('Payment request sent to the waiter.')}
+if(ob.length) h += ob.map(b => `
+    <div class="card">
+        ${receiptHtml(b)}
+
+        ${String(b.waiter || '').trim().toLowerCase() === 'mk' && Number(b.tip) > 0 ? `
+            <div class="notice">
+                MK's 1% tip: ${money(b.tip)}
+            </div>
+
+            <a href="upi://pay?pa=8919946504%40fam&pn=MK&am=${Number(b.tip).toFixed(2)}&cu=INR&tn=${encodeURIComponent('MK waiter tip')}">
+                <button style="width:100%;margin-bottom:10px">
+                    Pay MK Tip · ${money(b.tip)}
+                </button>
+            </a>
+        ` : ''}
+
+        <div class="notice">
+            Payment requested via ${esc(b.method)}.
+            Your waiter will confirm shortly.
+        </div>
+
+        ${b.method === 'UPI' ? `
+            <a href="upi://pay?pa=${encodeURIComponent(db.settings.upi)}&pn=${encodeURIComponent(db.settings.restaurant)}&am=${b.total.toFixed(2)}&cu=INR">
+                <button style="width:100%">
+                    Pay Restaurant Bill · ${money(b.total)}
+                </button>
+            </a>
+        ` : ''}
+    </div>
+`).join('');
 function renderMenu(){let t=getTable(T),items=cartItems(),cats=['All',...new Set(db.menu.map(m=>m.category))];return `<div class="split"><div><div class="tabs">${cats.map(c=>`<button class="${cat===c?'active':''}" onclick="cat='${esc(c)}';render()">${esc(c)}</button>`).join('')}</div><div class="menuGrid">${db.menu.filter(m=>m.available&&(cat==='All'||m.category===cat)).map(m=>`<div class="card food"><div class="foodemoji">${m.emoji}</div><div class="foodbody"><div class="between"><b>${esc(m.name)}</b><span class="small">${m.veg?'🟢':'🔴'}</span></div><p class="small muted">${esc(m.desc)}</p><div class="between"><span class="price">${money(m.price)}</span><div class="qty"><button class="secondary" onclick="chg(${m.id},-1)">−</button><b>${cart[m.id]||0}</b><button onclick="chg(${m.id},1)">+</button></div></div></div></div>`).join('')}</div></div><div class="card"><h2>Your cart</h2>${items.map(i=>`<div class="cartline"><span>${esc(i.name)} × ${i.qty}</span><b>${money(i.qty*i.price)}</b></div>`).join('')||'<div class="empty">Cart is empty.</div>'}<div class="between" style="padding:10px 0"><b>Subtotal</b><b>${money(sum(items))}</b></div><div class="field"><label>Your name (optional)</label><input id="cn" value="${esc(cname)}"></div><div class="field"><label>Special instructions</label><textarea id="nt" rows="2">${esc(notes)}</textarea></div><button style="width:100%" onclick="submitOrder()">Send order to waiter</button><p class="small muted">The kitchen starts only after the waiter accepts.</p></div></div>`}
 function renderOrders(){let os=sessOrders(T).slice().reverse();return `<div class="list">${os.map(o=>orderCard(o).replace(/<div class="between"><b>/,(o.status==='Pending'?'<div class="notice">Waiting for waiter to accept.</div>':o.status==='Ready'?'<div class="notice successbox">Ready! Your waiter is bringing it.</div>':o.status==='Delayed'?'<div class="notice warning">Slightly delayed, sorry!</div>':'')+'<div class="between"><b>')).join('')||'<div class="empty">No orders yet. Open the Menu tab.</div>'}</div>`}
 function renderBill(){let os=billable(T),ob=openBills(T),pend=tableActive(T).length,t=getTable(T),last=db.bills.filter(b=>b.table===T&&b.sid===t.sid&&b.status==='Paid').pop(),h='';

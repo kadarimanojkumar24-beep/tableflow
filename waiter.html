@@ -81,9 +81,75 @@ function printReceipt(id){let b=db.bills.find(x=>x.id===id);if(!b)return;let w=o
 function resetData(){if(!confirm('Erase ALL orders, bills and menu changes for this restaurant?'))return;mut(()=>{let s=db.settings,st=db.staff;db=norm(null);db.settings=s;db.staff=st})}
 
 let wtab='req';
-function approve(id){showModal(`<h2>Accept order #${id}</h2><div class="field"><label>Preparation time (minutes)</label><input id="eta" type="number" min="1" value="30"></div><div class="field"><label>Waiter</label><select id="wn">${[...new Set([ME.name,...db.staff.filter(s=>s.role==='Waiter').map(s=>s.name)])].map(n=>`<option>${esc(n)}</option>`).join('')}</select></div><button onclick="doApprove(${id})">Accept & send to kitchen</button>`)}
-function doApprove(id){let m=Math.max(1,Number($('eta').value)||30),w=$('wn').value;closeModal();tx(()=>{let o=db.orders.find(x=>x.id===id);o.status='Approved';o.approvedAt=Date.now();o.eta=m;o.dueAt=o.approvedAt+m*60000;o.waiter=w});toast('Sent to kitchen.')}
-const setS=(id,s)=>tx(()=>{let o=db.orders.find(x=>x.id===id);o.status=s;if(s==='Served')o.servedAt=Date.now()});
+function approve(id) {
+  if (!ME || !ME.uid) {
+    toast('Waiter login not found. Please sign in again.');
+    return;
+  }
+
+  const busy = db.orders.some(o =>
+    o.waiterUid === ME.uid &&
+    !['Served', 'Cancelled'].includes(o.status)
+  );
+
+  if (busy) {
+    toast('You already have an active order. Complete it before accepting another.');
+    return;
+  }
+
+  showModal(`
+    <h2>Accept order #${id}</h2>
+    <p>Waiter: <b>${esc(ME.name)}</b></p>
+    <div class="field">
+      <label>Preparation time (minutes)</label>
+      <input id="eta" type="number" min="1" value="30">
+    </div>
+    <button onclick="doApprove(${id})">Accept & send to kitchen</button>
+  `);
+}
+
+function doApprove(id) {
+  const eta = Math.max(1, Number($('eta').value) || 30);
+  const uid = ME.uid;
+  const waiterName = ME.name;
+
+  closeModal();
+
+  ref.transaction(current => {
+    if (!current) return;
+
+    const data = norm(current);
+    const order = data.orders.find(o => Number(o.id) === Number(id));
+
+    if (!order || order.status !== 'Pending') return;
+
+    const alreadyBusy = data.orders.some(o =>
+      o.waiterUid === uid &&
+      !['Served', 'Cancelled'].includes(o.status)
+    );
+
+    if (alreadyBusy) return;
+
+    order.status = 'Approved';
+    order.approvedAt = Date.now();
+    order.eta = eta;
+    order.dueAt = order.approvedAt + eta * 60000;
+
+    // Save the actual accepting waiter
+    order.waiter = waiterName;
+    order.waiterUid = uid;
+
+    return data;
+  }, (error, committed) => {
+    if (error) {
+      toast('Could not accept order: ' + error.message);
+    } else if (committed) {
+      toast('Order accepted by ' + waiterName);
+    } else {
+      toast('Order was already accepted or you are currently busy.');
+    }
+  }, false);
+}
 const confirmPay=id=>tx(()=>{let b=db.bills.find(x=>x.id===id);b.status='Paid';b.paidAt=Date.now();b.orderIds.forEach(i=>db.orders.find(o=>o.id===i).paid=true)});
 function clearT(id){if(tableBusy(id)){toast('Table has active orders or unpaid bill.');return}tx(()=>{let t=getTable(id);t.status='Available';t.sid=null})}
 function render(){let a=activeOrders(),pend=a.filter(o=>o.status==='Pending'),rdy=a.filter(o=>o.status==='Ready'),pays=db.bills.filter(b=>b.status==='Payment Requested');

@@ -76,11 +76,25 @@ function orderCard(o,btns=''){return `<div class="item"><div class="between"><di
 function head(t,s,b=''){return `<div class="pagehead"><div><h1>${t}</h1><div class="sub">${s}</div></div>${b}</div>`}
 function stat(l,v,n=''){return `<div class="card"><div class="statlabel">${l}</div><div class="stat">${v}</div><div class="small muted">${n}</div></div>`}
 function processReminders(){mut(()=>{for(const o of db.orders){if(!o.dueAt||['Ready','Served','Cancelled','Pending'].includes(o.status))continue;let l=timeLeft(o);for(const th of [10,5,0])if(l<=th&&!o.reminders.includes(th)){o.reminders.push(th);addAlert(th?'Order reminder':'ETA reached',`Order #${o.id}, Table ${o.table}: ${th?th+' min remaining':'estimated time reached'}.`,o.table)}if(Date.now()>o.dueAt&&o.status!=='Delayed'){o.status='Delayed';addAlert('Order delayed',`Order #${o.id}, Table ${o.table} is past its ETA.`,o.table)}}});render()}
-function receiptHtml(b){return `<div class="receipt"><h2>${esc(db.settings.restaurant)}</h2><p style="text-align:center">${esc(db.settings.address)}<br>${esc(db.settings.phone)}</p><hr><p>Invoice ${b.id} · Table ${b.table}<br>${new Date(b.createdAt).toLocaleString()}</p><table>${b.items.map(i=>`<tr><td>${esc(i.name)} × ${i.qty}</td><td class="right">${money(i.price*i.qty)}</td></tr>`).join('')}<tr><td>Subtotal</td><td class="right">${money(b.sub)}</td></tr><tr><td>GST (${b.gstPct}%)</td><td class="right">${money(b.gst)}</td></tr><tr><td>Service</td><td class="right">${money(b.svc)}</td></tr><tr><td>Tip${b.waiter?' ('+esc(b.waiter)+')':''}</td><td class="right">${money(b.tip)}</td></tr><tr><td><b>Total</b></td><td class="right"><b>${money(b.total)}</b></td></tr></table><p>Payment: ${esc(b.method)} · ${b.status}</p><p style="text-align:center">Thank you for dining with us!</p></div>`}
+function receiptHtml(b){return `<div class="receipt"><h2>${esc(db.settings.restaurant)}</h2><p style="text-align:center">${esc(db.settings.address)}<br>${esc(db.settings.phone)}</p><hr><p>Invoice ${b.id} · Table ${b.table}<br>${new Date(b.createdAt).toLocaleString()}</p><table>${b.items.map(i=>`<tr><td>${esc(i.name)} × ${i.qty}</td><td class="right">${money(i.price*i.qty)}</td></tr>`).join('')}<tr><td>Subtotal</td><td class="right">${money(b.sub)}</td></tr><tr><td>GST (${b.gstPct}%)</td><td class="right">${money(b.gst)}</td></tr><tr><td>Service</td><td class="right">${money(b.svc)}</td></tr>${b.platformFee?`<tr><td>Platform fee (${b.platformFeePercent}%)</td><td class="right">${money(b.platformFee)}</td></tr>`:''}<tr><td>Tip${b.waiter?' ('+esc(b.waiter)+')':''}</td><td class="right">${money(b.tip)}</td></tr><tr><td><b>Total</b></td><td class="right"><b>${money(b.total)}</b></td></tr></table><p>Payment: ${esc(b.method)} · ${b.status}</p><p style="text-align:center">Thank you for dining with us!</p></div>`}
 function printReceipt(id){let b=db.bills.find(x=>x.id===id);if(!b)return;let w=open('','_blank');if(!w){toast('Allow pop-ups to print.');return}w.document.write(`<html><head><title>Receipt ${b.id}</title><style>body{font:14px Arial;padding:24px;max-width:420px;margin:auto}table{width:100%;border-collapse:collapse}td{padding:6px 0;border-bottom:1px solid #ddd}.right{text-align:right}</style></head><body>${receiptHtml(b)}<script>print()<\/script></body></html>`);w.document.close()}
 function resetData(){if(!confirm('Erase ALL orders, bills and menu changes for this restaurant?'))return;mut(()=>{let s=db.settings,st=db.staff;db=norm(null);db.settings=s;db.staff=st})}
 
 let wtab='req';
+
+/* FIX: setS was used by the Reject / Mark served buttons but never defined */
+function setS(id,s){
+  tx(()=>{
+    const o=db.orders.find(x=>Number(x.id)===Number(id));
+    if(!o)return;
+    if(s==='Cancelled'&&o.status!=='Pending')return;
+    if(s==='Served'&&o.status!=='Ready')return;
+    o.status=s;
+    if(s==='Served')o.servedAt=Date.now();
+    if(s==='Cancelled')o.cancelledAt=Date.now();
+  });
+}
+
 function approve(id) {
   if (!ME || !ME.uid) {
     toast('Waiter login not found. Please sign in again.');
@@ -150,12 +164,12 @@ function doApprove(id) {
     }
   }, false);
 }
-const confirmPay=id=>tx(()=>{let b=db.bills.find(x=>x.id===id);b.status='Paid';b.paidAt=Date.now();b.orderIds.forEach(i=>db.orders.find(o=>o.id===i).paid=true)});
+const confirmPay=id=>tx(()=>{let b=db.bills.find(x=>x.id===id);if(!b)return;b.status='Paid';b.paidAt=Date.now();b.orderIds.forEach(i=>{let o=db.orders.find(o=>o.id===i);if(o)o.paid=true})});
 function clearT(id){if(tableBusy(id)){toast('Table has active orders or unpaid bill.');return}tx(()=>{let t=getTable(id);t.status='Available';t.sid=null})}
 function render(){let a=activeOrders(),pend=a.filter(o=>o.status==='Pending'),rdy=a.filter(o=>o.status==='Ready'),pays=db.bills.filter(b=>b.status==='Payment Requested');
 let body={req:()=>`<div class="list">${pend.map(o=>orderCard(o,`<button onclick="approve(${o.id})">Accept & set ETA</button><button class="danger" onclick="setS(${o.id},'Cancelled')">Reject</button>`)).join('')||'<div class="empty">No pending requests.</div>'}</div>`,
 act:()=>`<div class="list">${a.filter(o=>o.status!=='Pending').reverse().map(o=>orderCard(o,o.status==='Ready'?`<button class="success" onclick="setS(${o.id},'Served')">Mark served</button>`:'')).join('')||'<div class="empty">Nothing in progress.</div>'}</div>`,
-pay:()=>`<div class="list">${pays.map(b=>`<div class="item"><div class="between"><div><h3>Table ${b.table} · Invoice #${b.id}</h3><p>${esc(b.method)} · tip ${money(b.tip)}</p></div><b>${money(b.total)}</b></div><div class="actions"><button class="success" onclick="confirmPay(${b.id})">Confirm payment received</button><button class="ghost" onclick="showModal(receiptHtml(db.bills.find(x=>x.id===${b.id})))">View bill</button></div></div>`).join('')||'<div class="empty">No payment requests.</div>'}<h2 class="section">Bills shown to customers (awaiting payment)</h2>${db.tables.filter(t=>billable(t.id).length).map(t=>`<div class="item">Table ${t.id}: ${money(totals(mergeItems(billable(t.id))).total)} displayed to customer</div>`).join('')||'<div class="empty">None.</div>'}</div>`,
+pay:()=>`<div class="list">${pays.map(b=>`<div class="item"><div class="between"><div><h3>Table ${b.table} · Invoice #${b.id}</h3><p>${esc(b.method)} · Restaurant ${money(b.restaurantTotal!=null?b.restaurantTotal:b.total)} · Platform fee ${money(b.platformFee)} · Tip ${money(b.tip)}</p></div><b>${money(b.total)}</b></div><div class="actions"><button class="success" onclick="confirmPay(${b.id})">Confirm payment received</button><button class="ghost" onclick="showModal(receiptHtml(db.bills.find(x=>x.id===${b.id})))">View bill</button></div></div>`).join('')||'<div class="empty">No payment requests.</div>'}<h2 class="section">Bills shown to customers (awaiting payment)</h2>${db.tables.filter(t=>billable(t.id).length).map(t=>`<div class="item">Table ${t.id}: ${money(totals(mergeItems(billable(t.id))).total)} displayed to customer</div>`).join('')||'<div class="empty">None.</div>'}</div>`,
 tbl:()=>`<div class="tablegrid">${db.tables.map(t=>`<div class="tabletile ${t.status==='Occupied'?'occupied':'available'}"><div class="between"><b>Table ${t.id}</b><span class="status ${sc(t.status)}">${t.status}</span></div><div class="actions">${t.status==='Available'?`<button class="secondary" onclick="tx(()=>seatTable(${t.id}))">Seat</button>`:`<button class="ghost" onclick="clearT(${t.id})">Clear</button>`}</div></div>`).join('')}</div>`}[wtab]();
 $('app').innerHTML=head('Waiter Service Desk','Accept requests, serve food, confirm payments')+`<div class="grid">${stat('Pending requests',pend.length)}${stat('In kitchen',a.filter(o=>['Approved','Preparing','Delayed'].includes(o.status)).length)}${stat('Ready to serve',rdy.length)}${stat('Payments waiting',pays.length)}</div>${db.alerts.slice(-3).reverse().map(x=>`<div class="notice">🔔 <b>${esc(x.title)}</b> · ${esc(x.message)}</div>`).join('')}<div class="tabs section">${[['req','Requests'],['act','Active orders'],['pay','Payments'],['tbl','Tables']].map(([k,l])=>`<button class="${wtab===k?'active':''}" onclick="wtab='${k}';render()">${l}</button>`).join('')}</div>${body}`}
 function onReady(){$('nav').remove();setInterval(processReminders,15000)}

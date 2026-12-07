@@ -90,7 +90,54 @@ function orderCard(o,btns=''){return `<div class="item"><div class="between"><di
 function head(t,s,b=''){return `<div class="pagehead"><div><h1>${t}</h1><div class="sub">${s}</div></div>${b}</div>`}
 function stat(l,v,n=''){return `<div class="card"><div class="statlabel">${l}</div><div class="stat">${v}</div><div class="small muted">${n}</div></div>`}
 function processReminders(){mut(()=>{for(const o of db.orders){if(!o.dueAt||['Ready','Served','Cancelled','Pending'].includes(o.status))continue;let l=timeLeft(o);for(const th of [10,5,0])if(l<=th&&!o.reminders.includes(th)){o.reminders.push(th);addAlert(th?'Order reminder':'ETA reached',`Order #${o.id}, Table ${o.table}: ${th?th+' min remaining':'estimated time reached'}.`,o.table)}if(Date.now()>o.dueAt&&o.status!=='Delayed'){o.status='Delayed';addAlert('Order delayed',`Order #${o.id}, Table ${o.table} is past its ETA.`,o.table)}}});render()}
-function receiptHtml(b){return `<div class="receipt"><h2>${esc(db.settings.restaurant)}</h2><p style="text-align:center">${esc(db.settings.address)}<br>${esc(db.settings.phone)}</p><hr><p>Invoice ${b.id} · Table ${b.table}<br>${new Date(b.createdAt).toLocaleString()}</p><table>${b.items.map(i=>`<tr><td>${esc(i.name)} × ${i.qty}</td><td class="right">${money(i.price*i.qty)}</td></tr>`).join('')}<tr><td>Subtotal</td><td class="right">${money(b.sub)}</td></tr><tr><td>GST (${b.gstPct}%)</td><td class="right">${money(b.gst)}</td></tr><tr><td>Service</td><td class="right">${money(b.svc)}</td></tr><tr><td>Tip${b.waiter?' ('+esc(b.waiter)+')':''}</td><td class="right">${money(b.tip)}</td></tr><tr><td><b>Total</b></td><td class="right"><b>${money(b.total)}</b></td></tr></table><p>Payment: ${esc(b.method)} · ${b.status}</p><p style="text-align:center">Thank you for dining with us!</p></div>`}
+
+function receiptHtml(b){
+    const mkSeparate = b.mkTipSeparate === true;
+
+    return `<div class="receipt">
+        <h2>${esc(db.settings.restaurant)}</h2>
+        <p style="text-align:center">
+            ${esc(db.settings.address)}<br>
+            ${esc(db.settings.phone)}
+        </p>
+        <hr>
+        <p>
+            Invoice ${b.id} · Table ${b.table}<br>
+            ${new Date(b.createdAt).toLocaleString()}
+        </p>
+
+        <table>
+            ${b.items.map(i => `
+                <tr>
+                    <td>${esc(i.name)} × ${i.qty}</td>
+                    <td class="right">${money(i.price*i.qty)}</td>
+                </tr>
+            `).join('')}
+
+            <tr><td>Subtotal</td><td class="right">${money(b.sub)}</td></tr>
+            <tr><td>GST (${b.gstPct}%)</td><td class="right">${money(b.gst)}</td></tr>
+            <tr><td>Service charge</td><td class="right">${money(b.svc)}</td></tr>
+
+            <tr>
+                <td>${mkSeparate ? 'MK Tip (paid separately)' : 'Tip'}</td>
+                <td class="right">${money(b.tip)}</td>
+            </tr>
+
+            <tr>
+                <td><b>Restaurant Bill Total</b></td>
+                <td class="right"><b>${money(b.total)}</b></td>
+            </tr>
+        </table>
+
+        ${mkSeparate ? `
+            <p>MK tip is payable separately to 8919946504@fam.</p>
+        ` : ''}
+
+        <p>Payment: ${esc(b.method)} · ${esc(b.status)}</p>
+        <p style="text-align:center">Thank you for dining with us!</p>
+    </div>`;
+}
+
 function printReceipt(id){let b=db.bills.find(x=>x.id===id);if(!b)return;let w=open('','_blank');if(!w){toast('Allow pop-ups to print.');return}w.document.write(`<html><head><title>Receipt ${b.id}</title><style>body{font:14px Arial;padding:24px;max-width:420px;margin:auto}table{width:100%;border-collapse:collapse}td{padding:6px 0;border-bottom:1px solid #ddd}.right{text-align:right}</style></head><body>${receiptHtml(b)}<script>print()<\/script></body></html>`);w.document.close()}
 function resetData(){if(!confirm('Erase ALL orders, bills and menu changes for this restaurant?'))return;mut(()=>{let s=db.settings,st=db.staff;db=norm(null);db.settings=s;db.staff=st})}
 
@@ -101,50 +148,295 @@ function startTable(){T=Number($('pickT').value);arrive()}
 function chg(id,n){cart[id]=Math.max(0,(cart[id]||0)+n);if(!cart[id])delete cart[id];notes=$('nt')?$('nt').value:notes;cname=$('cn')?$('cn').value:cname;render()}
 function cartItems(){return db.menu.filter(m=>cart[m.id]&&m.available).map(m=>({id:m.id,name:m.name,qty:cart[m.id],price:m.price}))}
 function submitOrder(){let items=cartItems();if(!items.length){toast('Add at least one item.');return}let n=$('nt').value,c=$('cn').value;tx(()=>{let t=getTable(T);db.orders.push({id:db.nextOrder++,table:T,sid:t.sid,customer:c||'Guest',notes:n,items,status:'Pending',createdAt:Date.now(),dueAt:null,reminders:[]});addAlert('New order request','Table '+T+' placed an order.',T)});cart={};notes='';cname='';tab='orders';toast('Order sent to the waiter.');render()}
+
 function isMKWaiter(){
-    let w = billable(T).find(o => o.waiter)?.waiter || '';
-    return String(w).trim().toLowerCase() === 'mk';
+    const orders = billable(T);
+    const waiter = orders.find(o => o.waiter)?.waiter || '';
+    return String(waiter).trim().toLowerCase() === 'mk';
 }
 
 function tipAmt(sub){
     if(isMKWaiter()) return sub * 0.01;
+
     return tipCustom !== ''
         ? Math.max(0, Number(tipCustom) || 0)
         : sub * tipPct / 100;
 }
-function setTip(p){tipPct=p;tipCustom='';render()}
-    <div class="card">
-        ${receiptHtml(b)}
 
-        ${String(b.waiter || '').trim().toLowerCase() === 'mk' && Number(b.tip) > 0 ? `
-            <div class="notice">
-                MK's 1% tip: ${money(b.tip)}
-            </div>
+function setTip(p){
+    tipPct = p;
+    tipCustom = '';
+    render();
+}
 
-            <a href="upi://pay?pa=8919946504%40fam&pn=MK&am=${Number(b.tip).toFixed(2)}&cu=INR&tn=${encodeURIComponent('MK waiter tip')}">
-                <button style="width:100%;margin-bottom:10px">
-                    Pay MK Tip · ${money(b.tip)}
-                </button>
-            </a>
-        ` : ''}
+function pay(){
+    const orders = billable(T);
 
-        <div class="notice">
-            Payment requested via ${esc(b.method)}.
-            Your waiter will confirm shortly.
-        </div>
+    if(!orders.length){
+        toast('No served orders are available for payment.');
+        return;
+    }
 
-        ${b.method === 'UPI' ? `
-            <a href="upi://pay?pa=${encodeURIComponent(db.settings.upi)}&pn=${encodeURIComponent(db.settings.restaurant)}&am=${b.total.toFixed(2)}&cu=INR">
-                <button style="width:100%">
-                    Pay Restaurant Bill · ${money(b.total)}
-                </button>
-            </a>
-        ` : ''}
-    </div>
-`).join('');
-function renderMenu(){let t=getTable(T),items=cartItems(),cats=['All',...new Set(db.menu.map(m=>m.category))];return `<div class="split"><div><div class="tabs">${cats.map(c=>`<button class="${cat===c?'active':''}" onclick="cat='${esc(c)}';render()">${esc(c)}</button>`).join('')}</div><div class="menuGrid">${db.menu.filter(m=>m.available&&(cat==='All'||m.category===cat)).map(m=>`<div class="card food"><div class="foodemoji">${m.emoji}</div><div class="foodbody"><div class="between"><b>${esc(m.name)}</b><span class="small">${m.veg?'🟢':'🔴'}</span></div><p class="small muted">${esc(m.desc)}</p><div class="between"><span class="price">${money(m.price)}</span><div class="qty"><button class="secondary" onclick="chg(${m.id},-1)">−</button><b>${cart[m.id]||0}</b><button onclick="chg(${m.id},1)">+</button></div></div></div></div>`).join('')}</div></div><div class="card"><h2>Your cart</h2>${items.map(i=>`<div class="cartline"><span>${esc(i.name)} × ${i.qty}</span><b>${money(i.qty*i.price)}</b></div>`).join('')||'<div class="empty">Cart is empty.</div>'}<div class="between" style="padding:10px 0"><b>Subtotal</b><b>${money(sum(items))}</b></div><div class="field"><label>Your name (optional)</label><input id="cn" value="${esc(cname)}"></div><div class="field"><label>Special instructions</label><textarea id="nt" rows="2">${esc(notes)}</textarea></div><button style="width:100%" onclick="submitOrder()">Send order to waiter</button><p class="small muted">The kitchen starts only after the waiter accepts.</p></div></div>`}
+    if(openBills(T).length){
+        toast('A payment request already exists.');
+        return;
+    }
+
+    const items = mergeItems(orders);
+    const tt = totals(items);
+    const mk = isMKWaiter();
+    const tip = tipAmt(tt.sub);
+    const waiter = orders.find(o => o.waiter)?.waiter || '';
+
+    let created = false;
+
+    mut(() => {
+        // Prevent duplicate bills
+        if(db.bills.some(b =>
+            b.table === T &&
+            b.sid === getTable(T).sid &&
+            b.status === 'Payment Requested'
+        )){
+            return;
+        }
+
+        const bill = {
+            id: db.nextBill++,
+            table: T,
+            sid: getTable(T).sid,
+            orderIds: orders.map(o => o.id),
+            items: items,
+            sub: tt.sub,
+            gstPct: Number(db.settings.gst || 0),
+            gst: tt.gst,
+            svc: tt.svc,
+            tip: tip,
+            waiter: waiter,
+            method: method,
+            // MK's tip is excluded from the restaurant bill.
+            total: tt.total + (mk ? 0 : tip),
+            mkTipSeparate: mk,
+            status: 'Payment Requested',
+            createdAt: Date.now()
+        };
+
+        db.bills.push(bill);
+
+        orders.forEach(o => {
+            const original = db.orders.find(x => x.id === o.id);
+            if(original) original.billId = bill.id;
+        });
+
+        addAlert(
+            'Payment requested',
+            'Table ' + T + ' requested payment for bill ' + bill.id,
+            T
+        );
+
+        created = true;
+    }, () => {
+        if(created){
+            tab = 'bill';
+            toast('Payment request created successfully.');
+        } else {
+            toast('Could not create the bill. Please refresh and try again.');
+        }
+        render();
+    });
+}
+{let t=getTable(T),items=cartItems(),cats=['All',...new Set(db.menu.map(m=>m.category))];return `<div class="split"><div><div class="tabs">${cats.map(c=>`<button class="${cat===c?'active':''}" onclick="cat='${esc(c)}';render()">${esc(c)}</button>`).join('')}</div><div class="menuGrid">${db.menu.filter(m=>m.available&&(cat==='All'||m.category===cat)).map(m=>`<div class="card food"><div class="foodemoji">${m.emoji}</div><div class="foodbody"><div class="between"><b>${esc(m.name)}</b><span class="small">${m.veg?'🟢':'🔴'}</span></div><p class="small muted">${esc(m.desc)}</p><div class="between"><span class="price">${money(m.price)}</span><div class="qty"><button class="secondary" onclick="chg(${m.id},-1)">−</button><b>${cart[m.id]||0}</b><button onclick="chg(${m.id},1)">+</button></div></div></div></div>`).join('')}</div></div><div class="card"><h2>Your cart</h2>${items.map(i=>`<div class="cartline"><span>${esc(i.name)} × ${i.qty}</span><b>${money(i.qty*i.price)}</b></div>`).join('')||'<div class="empty">Cart is empty.</div>'}<div class="between" style="padding:10px 0"><b>Subtotal</b><b>${money(sum(items))}</b></div><div class="field"><label>Your name (optional)</label><input id="cn" value="${esc(cname)}"></div><div class="field"><label>Special instructions</label><textarea id="nt" rows="2">${esc(notes)}</textarea></div><button style="width:100%" onclick="submitOrder()">Send order to waiter</button><p class="small muted">The kitchen starts only after the waiter accepts.</p></div></div>`}
 function renderOrders(){let os=sessOrders(T).slice().reverse();return `<div class="list">${os.map(o=>orderCard(o).replace(/<div class="between"><b>/,(o.status==='Pending'?'<div class="notice">Waiting for waiter to accept.</div>':o.status==='Ready'?'<div class="notice successbox">Ready! Your waiter is bringing it.</div>':o.status==='Delayed'?'<div class="notice warning">Slightly delayed, sorry!</div>':'')+'<div class="between"><b>')).join('')||'<div class="empty">No orders yet. Open the Menu tab.</div>'}</div>`}
-function renderBill(){let os=billable(T),ob=openBills(T),pend=tableActive(T).length,t=getTable(T),last=db.bills.filter(b=>b.table===T&&b.sid===t.sid&&b.status==='Paid').pop(),h='';
+
+function renderBill(){
+    const os = billable(T);
+    const ob = openBills(T);
+    const pend = tableActive(T).length;
+    const t = getTable(T);
+
+    const last = db.bills.filter(b =>
+        b.table === T &&
+        b.sid === t.sid &&
+        b.status === 'Paid'
+    ).pop();
+
+    let h = '';
+
+    if(ob.length){
+        h += ob.map(b => {
+            const mk = b.mkTipSeparate === true;
+
+            const tipLink =
+                'upi://pay?pa=8919946504%40fam' +
+                '&pn=MK' +
+                '&am=' + Number(b.tip || 0).toFixed(2) +
+                '&cu=INR' +
+                '&tn=' + encodeURIComponent('MK waiter tip');
+
+            const restaurantLink =
+                'upi://pay?pa=' + encodeURIComponent(db.settings.upi) +
+                '&pn=' + encodeURIComponent(db.settings.restaurant) +
+                '&am=' + Number(b.total).toFixed(2) +
+                '&cu=INR';
+
+            return `
+                <div class="card">
+                    ${receiptHtml(b)}
+
+                    ${mk ? `
+                        <div class="notice">
+                            MK's fixed 1% tip: ${money(b.tip)}.
+                            This payment goes directly to MK.
+                        </div>
+
+                        <a href="${tipLink}">
+                            <button style="width:100%;margin-bottom:10px">
+                                Pay MK Tip · ${money(b.tip)}
+                            </button>
+                        </a>
+                    ` : ''}
+
+                    <div class="notice">
+                        Restaurant bill payment: ${money(b.total)}.
+                        Your waiter will confirm the payment.
+                    </div>
+
+                    ${b.method === 'UPI' ? `
+                        <a href="${restaurantLink}">
+                            <button style="width:100%">
+                                Pay Restaurant · ${money(b.total)}
+                            </button>
+                        </a>
+                    ` : `
+                        <p>Pay the restaurant by ${esc(b.method)} and ask your waiter to confirm.</p>
+                    `}
+                </div>
+            `;
+        }).join('');
+    }
+
+    if(os.length){
+        const items = mergeItems(os);
+        const tt = totals(items);
+        const mk = isMKWaiter();
+        const tip = tipAmt(tt.sub);
+        const w = os.find(o => o.waiter)?.waiter || '';
+
+        const restaurantTotal = tt.total + (mk ? 0 : tip);
+
+        h += `
+            <div class="card">
+                <h2>Your bill</h2>
+
+                ${pend ? `
+                    <div class="notice warning">
+                        ${pend} more order(s) still in progress.
+                    </div>
+                ` : ''}
+
+                ${items.map(i => `
+                    <div class="cartline">
+                        <span>${esc(i.name)} × ${i.qty}</span>
+                        <b>${money(i.qty*i.price)}</b>
+                    </div>
+                `).join('')}
+
+                <div class="cartline">
+                    <span>Subtotal</span>
+                    <span>${money(tt.sub)}</span>
+                </div>
+
+                <div class="cartline">
+                    <span>GST (${db.settings.gst}%)</span>
+                    <span>${money(tt.gst)}</span>
+                </div>
+
+                ${tt.svc ? `
+                    <div class="cartline">
+                        <span>Service charge</span>
+                        <span>${money(tt.svc)}</span>
+                    </div>
+                ` : ''}
+
+                <h3>Tip${w ? ' for ' + esc(w) : ''}</h3>
+
+                ${mk ? `
+                    <div class="notice">
+                        MK's tip is fixed at 1% of the subtotal.
+                    </div>
+                ` : `
+                    <div class="row">
+                        ${[0,5,10,15,20].map(p => `
+                            <button class="ghost tipbtn ${
+                                tipCustom === '' && tipPct === p ? 'active' : ''
+                            }" onclick="setTip(${p})">
+                                ${p ? p + '%' : 'No tip'}
+                            </button>
+                        `).join('')}
+
+                        <input
+                            style="width:110px"
+                            type="number"
+                            min="0"
+                            placeholder="₹ custom"
+                            value="${esc(tipCustom)}"
+                            onchange="tipCustom=this.value;render()">
+                    </div>
+                `}
+
+                <div class="cartline">
+                    <span>${mk ? 'MK tip (separate payment)' : 'Tip'}</span>
+                    <span>${money(tip)}</span>
+                </div>
+
+                <div class="between" style="padding:12px 0">
+                    <b>Restaurant bill total</b>
+                    <span class="total">${money(restaurantTotal)}</span>
+                </div>
+
+                ${mk ? `
+                    <div class="notice">
+                        MK tip of ${money(tip)} will be paid separately
+                        to 8919946504@fam.
+                    </div>
+                ` : ''}
+
+                <div class="field">
+                    <label>Pay restaurant by</label>
+                    <select onchange="method=this.value">
+                        ${['UPI','Cash','Card'].map(m => `
+                            <option ${m===method?'selected':''}>${m}</option>
+                        `).join('')}
+                    </select>
+                </div>
+
+                <button style="width:100%" onclick="pay()">
+                    Create payment request
+                </button>
+
+                <p class="small muted">
+                    Payment must be completed and confirmed by the waiter.
+                </p>
+            </div>
+        `;
+    }
+
+    if(!h && last){
+        h = `
+            <div class="card">
+                ${receiptHtml(last)}
+                <div class="actions">
+                    <button class="secondary"
+                        onclick="printReceipt(${last.id})">
+                        Print / Save PDF
+                    </button>
+                </div>
+            </div>
+        `;
+    }
+
+    return h || '<div class="empty">Your bill appears here once your food is served.</div>';
+}
+
 if(ob.length)h+=ob.map(b=>`<div class="card">${receiptHtml(b)}<div class="notice">Payment requested via ${esc(b.method)}. Your waiter will confirm shortly.</div>${b.method==='UPI'?`<a href="upi://pay?pa=${encodeURIComponent(db.settings.upi)}&pn=${encodeURIComponent(db.settings.restaurant)}&am=${b.total.toFixed(2)}&cu=INR"><button style="width:100%">Open UPI app · ${money(b.total)}</button></a>`:''}</div>`).join('');
 if(os.length){let items=mergeItems(os),tt=totals(items),tip=tipAmt(tt.sub),w=os.find(o=>o.waiter)?.waiter;h+=`<div class="card"><h2>Your bill</h2>${pend?`<div class="notice warning">${pend} more order(s) still in progress; they will be billed separately.</div>`:''}${items.map(i=>`<div class="cartline"><span>${esc(i.name)} × ${i.qty}</span><b>${money(i.qty*i.price)}</b></div>`).join('')}<div class="cartline"><span>Subtotal</span><span>${money(tt.sub)}</span></div><div class="cartline"><span>GST (${db.settings.gst}%)</span><span>${money(tt.gst)}</span></div>${tt.svc?`<div class="cartline"><span>Service charge</span><span>${money(tt.svc)}</span></div>`:''}${isMKWaiter()
     ? `<h3>Tip${w?' for '+esc(w):''}</h3>

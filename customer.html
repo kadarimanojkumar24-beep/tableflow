@@ -8,6 +8,20 @@
 
 .solo.layout{grid-template-columns:1fr}.solo aside{display:none}.qrcell{text-align:center;padding:14px;break-inside:avoid}.qrcell svg{width:100%;max-width:200px;height:auto}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;align-items:start}.cols h2{font-size:14px}.tipbtn.active{background:var(--brand);color:#fff}.tab-badge{background:var(--red);color:#fff;border-radius:10px;padding:0 6px;margin-left:5px;font-size:11px}
 @media print{.noprint,aside,.top{display:none!important}body *{visibility:visible}.layout{display:block}}
+</style>
+<style>
+/* ---- ADDED: waiting timer + mini games ---- */
+.waitcard{margin-bottom:14px;border:1px solid #d9dcff;background:linear-gradient(180deg,#fafaff,#fff)}
+.wline{padding:10px 0;border-bottom:1px solid var(--line)}.wline:last-child{border-bottom:0}
+.bigtime{font-size:30px;font-weight:850;letter-spacing:-1px;color:var(--brand);font-variant-numeric:tabular-nums}
+.bigtime.late{color:var(--orange);font-size:18px}
+.gamebox{display:flex;flex-direction:column;align-items:center;gap:10px}
+.gamebox canvas{width:100%;max-width:340px;height:auto;border-radius:12px;border:1px solid var(--line);touch-action:none;background:#fff}
+.dpad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(2,44px);gap:6px;justify-content:center}
+.dpad button{padding:0;font-size:18px}.dpad .up{grid-column:2}.dpad .lf{grid-column:1;grid-row:2}.dpad .dn{grid-column:2;grid-row:2}.dpad .rt{grid-column:3;grid-row:2}
+.puz{display:grid;grid-template-columns:repeat(3,84px);gap:8px;justify-content:center}
+.puz button{height:84px;font-size:28px;border-radius:14px}.puz button.empty-tile{visibility:hidden}
+.gameover{text-align:center;color:var(--red);font-weight:750}
 </style></head><body>
 <header class="top noprint"><div class="brand" id="brand">Table<span>Flow</span></div> <span class="pill">Customer</span><div class="topright"><span class="pill" id="sync"></span><span class="muted small" id="clock"></span><span class="small" id="who"></span><span class="muted small">Powered by TableFlow</span></div></header>
 <div class="layout solo"><aside id="nav"></aside><main id="app"></main></div><div id="modalRoot"></div><div id="toastRoot"></div>
@@ -106,4 +120,145 @@ function onReady(){$('nav').remove();arrive()}
 
 boot();
 setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString()},5000);
+</script>
+<script>
+/* ================= ADDED: waiter-set countdown + mini games =================
+   Nothing above is modified. This block wraps render() so a persistent panel
+   (countdown + games) is re-attached above the orders list after every render. */
+const wait=document.createElement('div');
+wait.className='card waitcard';
+wait.innerHTML=`<h2 style="margin:0 0 4px">⏱️ Your order status</h2><div id="wtimer"></div>
+<h3 style="margin:14px 0 8px;font-size:14px">🎮 Play while you wait</h3>
+<div class="tabs" id="gtabs"><button data-g="puzzle" onclick="setGame('puzzle')">🧩 Puzzle</button><button data-g="snake" onclick="setGame('snake')">🐍 Snake</button><button data-g="archery" onclick="setGame('archery')">🏹 Archery</button></div>
+<div id="garea" class="gamebox"></div>`;
+const G={mode:'snake',stop:null,best:{snake:0,archery:0}};
+const totalsSeen={},notified=new Set(),seenActive=new Set();
+const waitingOrders=()=>T&&getTable(T)?sessOrders(T).filter(o=>!['Ready','Served','Cancelled'].includes(o.status)):[];
+function stopGame(){if(G.stop){try{G.stop()}catch(e){}}G.stop=null}
+function setGame(m){stopGame();G.mode=m;[...wait.querySelectorAll('#gtabs button')].forEach(b=>b.classList.toggle('active',b.dataset.g===m));let a=wait.querySelector('#garea');a.innerHTML='';({puzzle:startPuzzle,snake:startSnake,archery:startArchery})[m](a)}
+function fmt(ms){let s=Math.max(0,Math.ceil(ms/1000));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
+let lastTimerHtml='';
+function updateWait(){
+  let box=wait.querySelector('#wtimer'),os=waitingOrders();
+  let html=os.map(o=>{
+    let body;
+    if(o.status==='Pending'){body=`<div class="small muted">Waiting for the waiter to confirm your order…</div>`}
+    else if(!o.dueAt){body=`<div class="small muted">Confirmed ✔ — the waiter is setting your time…</div>`}
+    else{
+      let left=o.dueAt-Date.now();
+      if(left<=0){body=`<div class="bigtime late">Slightly delayed — almost there! 🙏</div>`}
+      else{
+        totalsSeen[o.id]=Math.max(totalsSeen[o.id]||0,left);
+        let pct=Math.min(100,Math.max(0,100-left/totalsSeen[o.id]*100));
+        body=`<div class="bigtime">${fmt(left)}</div><div class="bar" style="margin-top:6px"><span style="width:${pct.toFixed(1)}%"></span></div><div class="small muted" style="margin-top:4px">Estimated time set by your waiter${o.waiter?' ('+esc(o.waiter)+')':''}</div>`;
+      }
+    }
+    return `<div class="wline"><div class="between"><b>Order #${o.id}</b><span class="status ${sc(o.status)}">${o.status}</span></div>${body}</div>`;
+  }).join('');
+  if(html!==lastTimerHtml){box.innerHTML=html;lastTimerHtml=html}
+}
+function mountWait(){
+  let t=T&&getTable(T),list=document.querySelector('#app .customerwrap .list');
+  if(tab!=='orders'||!t||t.status==='Available'||!list||!waitingOrders().length){stopGame();return}
+  list.parentNode.insertBefore(wait,list);updateWait();
+  if(!G.stop)setGame(G.mode);
+}
+const _origRender=render;
+render=function(){_origRender();mountWait()};
+setInterval(()=>{
+  if(!T||!ref||!getTable(T))return;
+  let os=waitingOrders();
+  os.forEach(o=>seenActive.add(o.id));
+  sessOrders(T).forEach(o=>{if(o.status==='Ready'&&seenActive.has(o.id)&&!notified.has(o.id)){notified.add(o.id);toast('🎉 Order #'+o.id+' is ready!');try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}}});
+  let mounted=wait.isConnected;
+  if(mounted&&!os.length){render();return}
+  if(!mounted&&os.length&&tab==='orders'&&document.querySelector('#app .customerwrap .list')){render();return}
+  if(mounted)updateWait();
+},1000);
+setInterval(()=>{if(!wait.isConnected&&G.stop)stopGame()},1500);
+
+/* ---------- Puzzle: 3x3 sliding tiles ---------- */
+function startPuzzle(area){
+  let t=[1,2,3,4,5,6,7,8,0],moves=0,done=false;
+  const nb=i=>{let r=Math.floor(i/3),c=i%3,a=[];if(r>0)a.push(i-3);if(r<2)a.push(i+3);if(c>0)a.push(i-1);if(c<2)a.push(i+1);return a};
+  function shuffle(){t=[1,2,3,4,5,6,7,8,0];let z=8,prev=-1;for(let k=0;k<150;k++){let o=nb(z).filter(x=>x!==prev),n=o[Math.floor(Math.random()*o.length)];t[z]=t[n];t[n]=0;prev=z;z=n}moves=0;done=false}
+  function draw(){
+    area.innerHTML=`<div class="between" style="width:100%;max-width:300px"><b>Sliding puzzle</b><span class="small muted">Moves: ${moves}</span></div>
+    <div class="puz">${t.map((v,i)=>v?`<button class="${done?'success':'secondary'}" data-i="${i}">${v}</button>`:`<button class="empty-tile" disabled>0</button>`).join('')}</div>
+    ${done?`<div class="successbox notice">🎉 Solved in ${moves} moves!</div>`:'<div class="small muted">Put the numbers in order 1–8. Tap a tile next to the gap.</div>'}
+    <button class="ghost" id="pshuf">Shuffle</button>`;
+    area.querySelectorAll('.puz button[data-i]').forEach(b=>b.onclick=()=>move(+b.dataset.i));
+    area.querySelector('#pshuf').onclick=()=>{shuffle();draw()};
+  }
+  function move(i){if(done)return;let z=t.indexOf(0);if(!nb(z).includes(i))return;t[z]=t[i];t[i]=0;moves++;done=t.slice(0,8).every((v,k)=>v===k+1);draw()}
+  shuffle();draw();G.stop=()=>{};
+}
+
+/* ---------- Snake ---------- */
+function startSnake(area){
+  const N=14,S=20;
+  area.innerHTML=`<div class="between" style="width:100%;max-width:340px"><b>Snake</b><span class="small muted" id="ssc">Score 0 · Best ${G.best.snake}</span></div>
+  <canvas id="scv" width="${N*S}" height="${N*S}"></canvas>
+  <div id="sover" class="gameover hidden">Game over! <button class="secondary" id="srs">Play again</button></div>
+  <div class="dpad"><button class="up" data-d="0,-1">▲</button><button class="lf" data-d="-1,0">◀</button><button class="dn" data-d="0,1">▼</button><button class="rt" data-d="1,0">▶</button></div>
+  <div class="small muted">Use arrow keys, the buttons, or swipe on the board.</div>`;
+  const cv=area.querySelector('#scv'),cx=cv.getContext('2d');
+  let s,dir,nd,f,score,iv;
+  function food(){do{f={x:Math.floor(Math.random()*N),y:Math.floor(Math.random()*N)}}while(s.some(p=>p.x===f.x&&p.y===f.y))}
+  function reset(){s=[{x:7,y:7},{x:6,y:7},{x:5,y:7}];dir={x:1,y:0};nd=dir;score=0;food();area.querySelector('#sover').classList.add('hidden');clearInterval(iv);iv=setInterval(step,130);draw();upd()}
+  function upd(){G.best.snake=Math.max(G.best.snake,score);area.querySelector('#ssc').textContent='Score '+score+' · Best '+G.best.snake}
+  function setDir(x,y){if(x===-dir.x&&y===-dir.y)return;nd={x,y}}
+  function step(){dir=nd;let h={x:s[0].x+dir.x,y:s[0].y+dir.y};
+    if(h.x<0||h.y<0||h.x>=N||h.y>=N||s.some(p=>p.x===h.x&&p.y===h.y)){clearInterval(iv);area.querySelector('#sover').classList.remove('hidden');return}
+    s.unshift(h);if(h.x===f.x&&h.y===f.y){score++;food();upd()}else s.pop();draw()}
+  function draw(){cx.fillStyle='#f4f6fa';cx.fillRect(0,0,cv.width,cv.height);
+    cx.fillStyle='#e7ebf2';for(let i=0;i<N;i++)for(let j=0;j<N;j++)if((i+j)%2)cx.fillRect(i*S,j*S,S,S);
+    cx.font=(S-2)+'px serif';cx.textBaseline='top';cx.fillText('🍎',f.x*S,f.y*S+1);
+    s.forEach((p,i)=>{cx.fillStyle=i?'#16865b':'#0f6b47';cx.beginPath();cx.roundRect(p.x*S+1,p.y*S+1,S-2,S-2,5);cx.fill()})}
+  area.querySelectorAll('.dpad button').forEach(b=>b.onclick=()=>{let[x,y]=b.dataset.d.split(',').map(Number);setDir(x,y)});
+  area.querySelector('#srs').onclick=reset;
+  let sx,sy;cv.addEventListener('touchstart',e=>{sx=e.touches[0].clientX;sy=e.touches[0].clientY},{passive:true});
+  cv.addEventListener('touchend',e=>{let dx=e.changedTouches[0].clientX-sx,dy=e.changedTouches[0].clientY-sy;if(Math.max(Math.abs(dx),Math.abs(dy))<20)return;Math.abs(dx)>Math.abs(dy)?setDir(dx>0?1:-1,0):setDir(0,dy>0?1:-1)});
+  G.snakeKey=e=>{let m={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];if(!m)return;if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;e.preventDefault();setDir(m[0],m[1])};
+  document.addEventListener('keydown',G.snakeKey);
+  reset();
+  G.stop=()=>{clearInterval(iv);document.removeEventListener('keydown',G.snakeKey)};
+}
+
+/* ---------- Archery (bow & arrow) ---------- */
+function startArchery(area){
+  const W=340,H=220,BX=40,BY=H/2,TX=300,GRAV=0.05,SPEED=9,MAX=8;
+  area.innerHTML=`<div class="between" style="width:100%;max-width:340px"><b>Archery</b><span class="small muted" id="asc"></span></div>
+  <canvas id="acv" width="${W}" height="${H}"></canvas>
+  <div id="aover" class="gameover hidden"></div>
+  <div class="small muted">Move your finger/mouse to aim, tap or click to shoot. Hit the bullseye for 10!</div>`;
+  const cv=area.querySelector('#acv'),cx=cv.getContext('2d');
+  let ang=0,arrow=null,left,score,t0=performance.now(),raf,msg='',msgT=0,over=false,hits=[];
+  function reset(){left=MAX;score=0;arrow=null;over=false;hits=[];area.querySelector('#aover').classList.add('hidden');upd()}
+  function upd(){G.best.archery=Math.max(G.best.archery,score);area.querySelector('#asc').textContent='Score '+score+' · Arrows '+left+' · Best '+G.best.archery}
+  const ty=t=>BY+70*Math.sin(t/700);
+  function aim(e){let r=cv.getBoundingClientRect(),px=(e.clientX-r.left)*W/r.width,py=(e.clientY-r.top)*H/r.height;ang=Math.max(-0.9,Math.min(0.9,Math.atan2(py-BY,Math.max(30,px-BX))))}
+  cv.addEventListener('pointermove',aim);
+  cv.addEventListener('pointerdown',e=>{aim(e);if(over){reset();return}if(arrow||left<=0)return;arrow={x:BX+Math.cos(ang)*30,y:BY+Math.sin(ang)*30,vx:Math.cos(ang)*SPEED,vy:Math.sin(ang)*SPEED};left--;upd()});
+  function finish(pts,label){score+=pts;msg=label;msgT=performance.now();arrow=null;upd();if(left<=0){over=true;let o=area.querySelector('#aover');o.innerHTML='Round over! Score '+score+' — tap the board to play again.';o.classList.remove('hidden')}}
+  function frame(now){
+    let T0=now-t0,tyy=ty(T0);
+    cx.fillStyle='#eaf3ff';cx.fillRect(0,0,W,H);cx.fillStyle='#d9ecd3';cx.fillRect(0,H-22,W,22);
+    [[34,'#fff'],[26,'#c43d4b'],[18,'#fff'],[10,'#c43d4b'],[4,'#f5c518']].forEach(([r,c])=>{cx.fillStyle=c;cx.strokeStyle='#172033';cx.lineWidth=1;cx.beginPath();cx.ellipse(TX,tyy,r*0.45,r,0,0,7);cx.fill();cx.stroke()});
+    cx.strokeStyle='#8a5a2b';cx.lineWidth=4;cx.beginPath();cx.arc(BX,BY,28,ang-1.2,ang+1.2);cx.stroke();
+    cx.strokeStyle='#555';cx.lineWidth=1;cx.beginPath();cx.moveTo(BX+Math.cos(ang-1.2)*28,BY+Math.sin(ang-1.2)*28);cx.lineTo(BX+Math.cos(ang+1.2)*28,BY+Math.sin(ang+1.2)*28);cx.stroke();
+    if(!arrow&&!over){cx.setLineDash([4,5]);cx.strokeStyle='#5b5bd688';cx.beginPath();cx.moveTo(BX,BY);cx.lineTo(BX+Math.cos(ang)*90,BY+Math.sin(ang)*90);cx.stroke();cx.setLineDash([]);
+      drawArrow(BX+Math.cos(ang)*8,BY+Math.sin(ang)*8,ang)}
+    hits.forEach(h=>drawArrow(h.x,h.y,h.a));
+    if(arrow){arrow.vy+=GRAV;arrow.x+=arrow.vx;arrow.y+=arrow.vy;let a=Math.atan2(arrow.vy,arrow.vx);drawArrow(arrow.x,arrow.y,a);
+      if(arrow.x>=TX-4&&arrow.x<=TX+8){let d=Math.abs(arrow.y-tyy);
+        if(d<34){let p=d<5?10:d<12?7:d<20?4:2;hits.push({x:TX,y:arrow.y,a});if(hits.length>MAX)hits.shift();finish(p,p===10?'Bullseye! +10':'+'+p)}
+        else if(arrow.x>TX+6){finish(0,'Missed')}}
+      else if(arrow.x>W||arrow.y>H||arrow.y<0)finish(0,'Missed')}
+    if(msg&&now-msgT<900){cx.fillStyle='#172033';cx.font='bold 16px sans-serif';cx.fillText(msg,W/2-30,28)}
+    raf=requestAnimationFrame(frame)}
+  function drawArrow(x,y,a){cx.save();cx.translate(x,y);cx.rotate(a);cx.strokeStyle='#4a3b2a';cx.lineWidth=2;cx.beginPath();cx.moveTo(-22,0);cx.lineTo(0,0);cx.stroke();cx.fillStyle='#555';cx.beginPath();cx.moveTo(6,0);cx.lineTo(-2,-3);cx.lineTo(-2,3);cx.fill();cx.strokeStyle='#c43d4b';cx.beginPath();cx.moveTo(-22,0);cx.lineTo(-27,-3);cx.moveTo(-22,0);cx.lineTo(-27,3);cx.stroke();cx.restore()}
+  reset();raf=requestAnimationFrame(frame);
+  G.stop=()=>cancelAnimationFrame(raf);
+}
 </script></body></html>
